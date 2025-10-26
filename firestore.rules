@@ -1,0 +1,126 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Helper functions
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+    
+    function isOwner(userId) {
+      return request.auth.uid == userId;
+    }
+    
+    function isValidUser() {
+      return isAuthenticated() && 
+             request.auth.uid is string &&
+             request.auth.uid.size() > 0;
+    }
+    
+    function hasValidProfile() {
+      return resource.data.keys().hasAll(['name', 'isGuru', 'skillTag', 'location', 'vCoins']) &&
+             resource.data.name is string &&
+             resource.data.isGuru is bool &&
+             resource.data.skillTag is string &&
+             resource.data.location is string &&
+             resource.data.vCoins is number;
+    }
+    
+    function isValidVideo() {
+      return resource.data.keys().hasAll(['userId', 'title', 'skillTag', 'videoUrl', 'likes', 'tips']) &&
+             resource.data.userId is string &&
+             resource.data.title is string &&
+             resource.data.skillTag is string &&
+             resource.data.videoUrl is string &&
+             resource.data.likes is number &&
+             resource.data.tips is number;
+    }
+
+    // User profiles - private to each user
+    match /artifacts/{appId}/users/{userId}/profiles/profile {
+      allow read, write: if isOwner(userId) && isValidUser();
+      allow create: if isOwner(userId) && 
+                       isValidUser() &&
+                       request.resource.data.keys().hasAll(['name', 'isGuru', 'skillTag', 'location', 'vCoins']) &&
+                       request.resource.data.name is string &&
+                       request.resource.data.isGuru is bool &&
+                       request.resource.data.skillTag is string &&
+                       request.resource.data.location is string &&
+                       request.resource.data.vCoins is number;
+    }
+
+    // Public videos collection
+    match /artifacts/{appId}/public/data/videos/{videoId} {
+      allow read: if isAuthenticated();
+      allow create: if isValidUser() && 
+                       request.resource.data.userId == request.auth.uid &&
+                       request.resource.data.keys().hasAll(['userId', 'title', 'skillTag', 'videoUrl', 'likes', 'tips']) &&
+                       request.resource.data.title is string &&
+                       request.resource.data.skillTag is string &&
+                       request.resource.data.videoUrl is string &&
+                       request.resource.data.likes is number &&
+                       request.resource.data.tips is number;
+      allow update: if isValidUser() && 
+                       (resource.data.userId == request.auth.uid || 
+                        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['likes', 'tips']));
+      allow delete: if isValidUser() && resource.data.userId == request.auth.uid;
+    }
+
+    // Hire requests collection
+    match /artifacts/{appId}/public/data/hireRequests/{requestId} {
+      allow read: if isValidUser() && 
+                     (resource.data.learnerUserId == request.auth.uid || 
+                      resource.data.creatorUserId == request.auth.uid);
+      allow create: if isValidUser() && 
+                       request.resource.data.learnerUserId == request.auth.uid &&
+                       request.resource.data.keys().hasAll(['videoId', 'creatorUserId', 'learnerUserId', 'learnerName', 'learnerPhone', 'message', 'status']);
+      allow update: if isValidUser() && 
+                       (resource.data.learnerUserId == request.auth.uid || 
+                        resource.data.creatorUserId == request.auth.uid) &&
+                       request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'message']);
+    }
+
+    // Job postings collection
+    match /artifacts/{appId}/public/data/jobs/{jobId} {
+      allow read: if isAuthenticated();
+      allow create: if isValidUser() && 
+                       request.resource.data.recruiterId == request.auth.uid &&
+                       request.resource.data.keys().hasAll(['title', 'company', 'location', 'skillRequired', 'description', 'recruiterId', 'recruiterName', 'status']);
+      allow update: if isValidUser() && resource.data.recruiterId == request.auth.uid;
+      allow delete: if isValidUser() && resource.data.recruiterId == request.auth.uid;
+    }
+
+    // Recruiter contacts collection
+    match /artifacts/{appId}/public/data/recruiterContacts/{contactId} {
+      allow read: if isValidUser() && 
+                     (resource.data.recruiterId == request.auth.uid || 
+                      resource.data.candidateId == request.auth.uid);
+      allow create: if isValidUser() && 
+                       request.resource.data.recruiterId == request.auth.uid &&
+                       request.resource.data.keys().hasAll(['recruiterId', 'candidateId', 'recruiterName', 'candidateName', 'status']);
+      allow update: if isValidUser() && 
+                       (resource.data.recruiterId == request.auth.uid || 
+                        resource.data.candidateId == request.auth.uid) &&
+                       request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'message']);
+    }
+
+    // Chat messages collection
+    match /artifacts/{appId}/public/data/chats/{chatId}/messages/{messageId} {
+      allow read, create: if isValidUser() && 
+                             (resource.data.senderId == request.auth.uid || 
+                              request.auth.uid in chatId);
+      allow update: if isValidUser() && 
+                       resource.data.senderId == request.auth.uid &&
+                       request.resource.data.diff(resource.data).affectedKeys().hasOnly(['read', 'readAt']);
+    }
+
+    // User-specific collections (for future features)
+    match /artifacts/{appId}/users/{userId}/{collection=**} {
+      allow read, write: if isOwner(userId) && isValidUser();
+    }
+
+    // Deny all other access
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
